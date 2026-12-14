@@ -1,0 +1,6 @@
+{
+  "name": "BTV",
+  "description": "Watch BTV live streams, browse synced YouTube channel news posts, and manage your account and preferences.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

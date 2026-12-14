@@ -1,0 +1,147 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated BTV user profile and synced app preferences.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name."
+        },
+        "email": {
+          "type": "string",
+          "description": "Private user email address."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional profile photo URL."
+        },
+        "preferredTheme": {
+          "type": "string",
+          "enum": ["SYSTEM", "DARK", "LIGHT"],
+          "description": "User theme mode preference."
+        },
+        "dynamicColorEnabled": {
+          "type": "boolean",
+          "description": "Whether Material You dynamic color is enabled."
+        },
+        "autoPlayStreams": {
+          "type": "boolean",
+          "description": "Whether live streams autoplay on selection."
+        },
+        "newsNotificationsEnabled": {
+          "type": "boolean",
+          "description": "Whether channel news sync alerts are enabled."
+        },
+        "compactNewsLayout": {
+          "type": "boolean",
+          "description": "Whether news feed uses compact cards."
+        },
+        "channelHandle": {
+          "type": "string",
+          "description": "Synced YouTube channel handle (default @btveverywhere)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "preferredTheme",
+        "dynamicColorEnabled",
+        "autoPlayStreams",
+        "newsNotificationsEnabled",
+        "compactNewsLayout",
+        "channelHandle",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedItem": {
+      "title": "SavedItem",
+      "description": "Bookmarked BTV stream or channel news post synced to the user's account.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "itemType": {
+          "type": "string",
+          "enum": ["STREAM", "NEWS"],
+          "description": "Type of saved BTV content."
+        },
+        "externalId": {
+          "type": "string",
+          "description": "YouTube video ID or channel post ID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Stream title or post headline."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Optional post body or stream summary."
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "description": "Optional preview image URL."
+        },
+        "publishedLabel": {
+          "type": "string",
+          "description": "Optional relative or formatted publish date."
+        },
+        "url": {
+          "type": "string",
+          "description": "Canonical YouTube URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when item was saved."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when item was updated."
+        }
+      },
+      "required": [
+        "userId",
+        "itemType",
+        "externalId",
+        "title",
+        "url",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-only BTV user profile and cloud-synced settings."
+    },
+    "/users/{userId}/savedItems/{itemId}": {
+      "schema": {
+        "$ref": "#/entities/SavedItem"
+      },
+      "description": "Owner-only saved BTV streams and news posts."
+    }
+  }
+}
