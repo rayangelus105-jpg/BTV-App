@@ -4,9 +4,15 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -18,19 +24,24 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Newspaper
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Newspaper
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +56,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -60,11 +72,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,6 +89,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import coil.compose.AsyncImage
 import com.example.data.auth.authStateFlow
+import com.example.data.model.BtvStream
 import com.example.data.model.ChannelSyncPayload
 import com.example.data.model.UiState
 import com.example.data.preferences.LocalPreferencesStore
@@ -190,8 +207,10 @@ private fun BtvAuthenticatedApp(
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val playerState by viewModel.playerState.collectAsStateWithLifecycle()
     val liveChatMessages by viewModel.liveChatMessages.collectAsStateWithLifecycle()
+    val filteredStreams by viewModel.filteredStreams.collectAsStateWithLifecycle()
     val filteredNews by viewModel.filteredNewsPosts.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedNewsCategory.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val savedIds by viewModel.savedExternalIds.collectAsStateWithLifecycle()
     val userProfileState by viewModel.userProfileState.collectAsStateWithLifecycle()
     val savedItemsState by viewModel.savedItemsState.collectAsStateWithLifecycle()
@@ -211,72 +230,30 @@ private fun BtvAuthenticatedApp(
         }
     }
 
-    if (showSettings) {
-        SettingsScreen(
-            userProfileState = userProfileState,
-            savedItemsState = savedItemsState,
-            preferences = prefs,
-            onBack = { showSettings = false },
-            onUpdateTheme = viewModel::updateThemeMode,
-            onUpdateDynamicColor = viewModel::updateDynamicColor,
-            onUpdateAutoPlay = viewModel::updateAutoPlay,
-            onUpdateNewsAlerts = viewModel::updateNewsAlerts,
-            onUpdateCompactNews = viewModel::updateCompactNews,
-            onUpdateQuality = viewModel::setStreamQuality,
-            onUpdateDisplayName = viewModel::updateDisplayName,
-            onClearSavedLibrary = viewModel::clearSavedLibrary,
-            onForceChannelSync = { viewModel.refreshChannel(isManual = true) },
-            onAccountActionMessage = { /* surfaced via state/snackbar */ }
-        )
-        return
-    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        val userPhoto = Firebase.auth.currentUser?.photoUrl?.toString().orEmpty()
+        val hasLiveNow = (syncState as? UiState.Success<ChannelSyncPayload>)
+            ?.data?.streams?.any { it.isLiveNow } == true
 
-    val userPhoto = Firebase.auth.currentUser?.photoUrl?.toString().orEmpty()
-    val hasLiveNow = (syncState as? UiState.Success<ChannelSyncPayload>)
-        ?.data?.streams?.any { it.isLiveNow } == true
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 840.dp
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 840.dp
 
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
-                CenterAlignedTopAppBar(
+                TopAppBar(
                     title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.btv_launcher_fg),
-                                contentDescription = "BTV Logo",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "BTV",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            if (hasLiveNow) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary
-                                ) {
-                                    Text(
-                                        text = "LIVE",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
+                        HeaderSearchField(
+                            query = searchQuery,
+                            onQueryChange = viewModel::updateSearchQuery,
+                            placeholder = "Search videos or posts…",
+                            showLiveBadge = hasLiveNow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(end = 6.dp)
+                                .testTag("header_search_input")
+                        )
                     },
                     actions = {
                         IconButton(
@@ -302,25 +279,17 @@ private fun BtvAuthenticatedApp(
                             }
                         }
                     },
-                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                    colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background
                     )
                 )
             },
             bottomBar = {
                 if (!useRail) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 24.dp, vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ExpressiveFloatingTabBar(
-                            selectedIndex = selectedTabIndex,
-                            onSelectTab = { selectedTabIndex = it }
-                        )
-                    }
+                    ExpressiveNavigationBar(
+                        selectedIndex = selectedTabIndex,
+                        onSelectTab = { selectedTabIndex = it }
+                    )
                 }
             }
         ) { innerPadding ->
@@ -372,7 +341,10 @@ private fun BtvAuthenticatedApp(
                     when (tab) {
                         0 -> StreamScreen(
                             syncState = syncState,
+                            filteredStreams = filteredStreams,
                             selectedStream = playerState.selectedStream,
+                            isPlayerWindowOpen = playerState.isPlayerWindowOpen,
+                            searchQuery = searchQuery,
                             quality = playerState.quality,
                             playbackSpeed = playerState.playbackSpeed,
                             isFullscreen = playerState.isFullscreen,
@@ -384,7 +356,9 @@ private fun BtvAuthenticatedApp(
                             liveChatMessages = liveChatMessages,
                             savedIds = savedIds,
                             onRefresh = { viewModel.refreshChannel(isManual = true) },
+                            onClearSearch = { viewModel.updateSearchQuery("") },
                             onSelectStream = viewModel::selectStream,
+                            onClosePlayerWindow = viewModel::closePlayerWindow,
                             onToggleFullscreen = { viewModel.toggleFullscreen(true) },
                             onExitFullscreen = { viewModel.toggleFullscreen(false) },
                             onToggleLiveChat = viewModel::toggleLiveChatOverlay,
@@ -403,13 +377,29 @@ private fun BtvAuthenticatedApp(
                             compactLayout = prefs.compactNewsLayout,
                             isRefreshing = isRefreshing,
                             savedIds = savedIds,
+                            searchQuery = searchQuery,
+                            onClearSearch = { viewModel.updateSearchQuery("") },
                             onSelectCategory = viewModel::selectNewsCategory,
                             onRefresh = { viewModel.refreshChannel(isManual = true) },
                             onToggleSavePost = viewModel::toggleSavePost,
                             onWatchAttachedVideo = { videoId ->
-                                val streams = (syncState as? UiState.Success<ChannelSyncPayload>)
-                                    ?.data?.streams.orEmpty()
+                                val payload = (syncState as? UiState.Success<ChannelSyncPayload>)?.data
+                                val streams = payload?.streams.orEmpty()
                                 val target = streams.firstOrNull { it.videoId == videoId }
+                                    ?: payload?.newsPosts?.firstOrNull { it.attachedVideoId == videoId }?.let { post ->
+                                        BtvStream(
+                                            videoId = videoId,
+                                            title = post.attachedVideoTitle.ifBlank { "BTV Broadcast" },
+                                            channelTitle = post.authorName.ifBlank { "BTV Everywhere" },
+                                            thumbnailUrl = post.attachedVideoThumbnailUrl,
+                                            viewCountText = "",
+                                            durationOrLiveLabel = "VIDEO",
+                                            isLiveNow = false,
+                                            isUpcomingStream = false,
+                                            publishedLabel = post.publishedLabel,
+                                            watchUrl = "https://www.youtube.com/watch?v=$videoId"
+                                        )
+                                    }
                                 if (target != null) {
                                     viewModel.selectStream(target)
                                     selectedTabIndex = 0
@@ -419,6 +409,31 @@ private fun BtvAuthenticatedApp(
                     }
                 }
             }
+        }
+        }
+
+        AnimatedVisibility(
+            visible = showSettings,
+            enter = slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(300)) + fadeIn(animationSpec = tween(300)),
+            exit = slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(300)) + fadeOut(animationSpec = tween(300)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            SettingsScreen(
+                userProfileState = userProfileState,
+                savedItemsState = savedItemsState,
+                preferences = prefs,
+                onBack = { showSettings = false },
+                onUpdateTheme = viewModel::updateThemeMode,
+                onUpdateDynamicColor = viewModel::updateDynamicColor,
+                onUpdateAutoPlay = viewModel::updateAutoPlay,
+                onUpdateNewsAlerts = viewModel::updateNewsAlerts,
+                onUpdateCompactNews = viewModel::updateCompactNews,
+                onUpdateQuality = viewModel::setStreamQuality,
+                onUpdateDisplayName = viewModel::updateDisplayName,
+                onClearSavedLibrary = viewModel::clearSavedLibrary,
+                onForceChannelSync = { viewModel.refreshChannel(isManual = true) },
+                onAccountActionMessage = { /* surfaced via state/snackbar */ }
+            )
         }
     }
 }
@@ -449,69 +464,35 @@ private fun BtvGuestApp(
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val filteredNews by viewModel.filteredNewsPosts.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedNewsCategory.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
 
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var lockedPromptReason by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    if (showSettings) {
-        GuestSettingsScreen(
-            preferences = prefs,
-            onBack = { showSettings = false },
-            onUpdateTheme = viewModel::updateThemeMode,
-            onUpdateDynamicColor = viewModel::updateDynamicColor,
-            onUpdateCompactNews = viewModel::updateCompactNews,
-            onAuthSuccess = { showSettings = false },
-            onAuthError = { msg ->
-                lockedPromptReason = msg
-            }
-        )
-        return
-    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        BackHandler(enabled = !showSettings, onBack = onBackToSignIn)
 
-    BackHandler(onBack = onBackToSignIn)
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 840.dp
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 840.dp
 
         Scaffold(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
-                CenterAlignedTopAppBar(
+                TopAppBar(
                     title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.btv_launcher_fg),
-                                contentDescription = "BTV Logo",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(9.dp))
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "BTV",
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.secondaryContainer
-                            ) {
-                                Text(
-                                    text = "NEWS ONLY",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
+                        HeaderSearchField(
+                            query = searchQuery,
+                            onQueryChange = viewModel::updateSearchQuery,
+                            placeholder = "Search posts…",
+                            showLiveBadge = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(end = 4.dp)
+                                .testTag("guest_header_search_input")
+                        )
                     },
                     actions = {
                         TextButton(
@@ -532,31 +513,23 @@ private fun BtvGuestApp(
                             )
                         }
                     },
-                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                    colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background
                     )
                 )
             },
             bottomBar = {
                 if (!useRail) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 24.dp, vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ExpressiveFloatingTabBar(
-                            selectedIndex = 1,
-                            isStreamLocked = true,
-                            onSelectTab = { index ->
-                                if (index == 0) {
-                                    lockedPromptReason =
-                                        "The Stream tab, live chat overlay, and quality controls require signing in with a Google account."
-                                }
+                    ExpressiveNavigationBar(
+                        selectedIndex = 1,
+                        isStreamLocked = true,
+                        onSelectTab = { index ->
+                            if (index == 0) {
+                                lockedPromptReason =
+                                    "The Stream tab, live chat overlay, and quality controls require signing in with a Google account."
                             }
-                        )
-                    }
+                        }
+                    )
                 }
             }
         ) { innerPadding ->
@@ -609,6 +582,8 @@ private fun BtvGuestApp(
                     compactLayout = prefs.compactNewsLayout,
                     isRefreshing = isRefreshing,
                     savedIds = emptySet(),
+                    searchQuery = searchQuery,
+                    onClearSearch = { viewModel.updateSearchQuery("") },
                     onSelectCategory = viewModel::selectNewsCategory,
                     onRefresh = { viewModel.refreshNews(isManual = true) },
                     onToggleSavePost = {
@@ -622,9 +597,9 @@ private fun BtvGuestApp(
                 )
             }
         }
-    }
+        }
 
-    if (lockedPromptReason != null) {
+        if (lockedPromptReason != null) {
         AlertDialog(
             onDismissRequest = { lockedPromptReason = null },
             icon = {
@@ -659,86 +634,192 @@ private fun BtvGuestApp(
             }
         )
     }
+
+        AnimatedVisibility(
+            visible = showSettings,
+            enter = slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(300)) + fadeIn(animationSpec = tween(300)),
+            exit = slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(300)) + fadeOut(animationSpec = tween(300)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            GuestSettingsScreen(
+                preferences = prefs,
+                onBack = { showSettings = false },
+                onUpdateTheme = viewModel::updateThemeMode,
+                onUpdateDynamicColor = viewModel::updateDynamicColor,
+                onUpdateCompactNews = viewModel::updateCompactNews,
+                onAuthSuccess = { showSettings = false },
+                onAuthError = { msg ->
+                    lockedPromptReason = msg
+                }
+            )
+        }
+    }
 }
 
 @Composable
-private fun ExpressiveFloatingTabBar(
+private fun ExpressiveNavigationBar(
     selectedIndex: Int,
     onSelectTab: (Int) -> Unit,
     isStreamLocked: Boolean = false
 ) {
+    NavigationBar(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 3.dp
+    ) {
+        NavigationBarItem(
+            selected = !isStreamLocked && selectedIndex == 0,
+            onClick = { onSelectTab(0) },
+            icon = {
+                Icon(
+                    imageVector = when {
+                        isStreamLocked -> Icons.Filled.Lock
+                        selectedIndex == 0 -> Icons.Filled.LiveTv
+                        else -> Icons.Outlined.LiveTv
+                    },
+                    contentDescription = if (isStreamLocked) "Stream tab locked" else "Stream tab"
+                )
+            },
+            label = {
+                Text(
+                    text = "Stream",
+                    style = MaterialTheme.typography.labelMedium
+                )
+            },
+            colors = NavigationBarItemDefaults.colors(
+                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                selectedTextColor = MaterialTheme.colorScheme.primary,
+                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                unselectedIconColor = if (isStreamLocked) {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                unselectedTextColor = if (isStreamLocked) {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            ),
+            modifier = Modifier.testTag(if (isStreamLocked) "tab_stream_locked" else "tab_stream")
+        )
+
+        NavigationBarItem(
+            selected = selectedIndex == 1,
+            onClick = { onSelectTab(1) },
+            icon = {
+                Icon(
+                    imageVector = if (selectedIndex == 1) Icons.Filled.Newspaper else Icons.Outlined.Newspaper,
+                    contentDescription = "News tab"
+                )
+            },
+            label = {
+                Text(
+                    text = "News",
+                    style = MaterialTheme.typography.labelMedium
+                )
+            },
+            colors = NavigationBarItemDefaults.colors(
+                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                selectedTextColor = MaterialTheme.colorScheme.primary,
+                indicatorColor = MaterialTheme.colorScheme.primaryContainer
+            ),
+            modifier = Modifier.testTag("tab_news")
+        )
+    }
+}
+
+@Composable
+private fun HeaderSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    showLiveBadge: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val focusManager = LocalFocusManager.current
+
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 8.dp,
-        shadowElevation = 10.dp
+        tonalElevation = 2.dp,
+        modifier = modifier.heightIn(min = 42.dp)
     ) {
-        NavigationBar(
-            containerColor = Color.Transparent,
-            windowInsets = WindowInsets(0, 0, 0, 0),
+        Row(
             modifier = Modifier
-                .width(280.dp)
-                .clip(CircleShape)
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            NavigationBarItem(
-                selected = !isStreamLocked && selectedIndex == 0,
-                onClick = { onSelectTab(0) },
-                icon = {
-                    Icon(
-                        imageVector = when {
-                            isStreamLocked -> Icons.Filled.Lock
-                            selectedIndex == 0 -> Icons.Filled.LiveTv
-                            else -> Icons.Outlined.LiveTv
-                        },
-                        contentDescription = if (isStreamLocked) "Stream tab locked" else "Stream tab"
-                    )
-                },
-                label = {
-                    Text(
-                        text = "Stream",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                    unselectedIconColor = if (isStreamLocked) {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    unselectedTextColor = if (isStreamLocked) {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                ),
-                modifier = Modifier.testTag(if (isStreamLocked) "tab_stream_locked" else "tab_stream")
+            Image(
+                painter = painterResource(id = R.drawable.btv_launcher_fg),
+                contentDescription = "BTV emblem",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
             )
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = { focusManager.clearFocus() }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
-            NavigationBarItem(
-                selected = selectedIndex == 1,
-                onClick = { onSelectTab(1) },
-                icon = {
+            if (query.isNotEmpty()) {
+                IconButton(
+                    onClick = { onQueryChange("") },
+                    modifier = Modifier.size(32.dp)
+                ) {
                     Icon(
-                        imageVector = if (selectedIndex == 1) Icons.Filled.Newspaper else Icons.Outlined.Newspaper,
-                        contentDescription = "News tab"
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Clear search",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
                     )
-                },
-                label = {
+                }
+            } else if (showLiveBadge) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary
+                ) {
                     Text(
-                        text = "News",
-                        style = MaterialTheme.typography.labelMedium
+                        text = "LIVE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
-                },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                ),
-                modifier = Modifier.testTag("tab_news")
-            )
+                }
+            }
         }
     }
 }

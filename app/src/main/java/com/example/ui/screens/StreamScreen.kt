@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SignalWifiOff
 import androidx.compose.material.icons.filled.Tune
@@ -76,7 +77,10 @@ import com.example.ui.theme.LiveRedPulse
 @Composable
 fun StreamScreen(
     syncState: UiState<ChannelSyncPayload>,
+    filteredStreams: List<BtvStream>,
     selectedStream: BtvStream?,
+    isPlayerWindowOpen: Boolean,
+    searchQuery: String,
     quality: StreamQuality,
     playbackSpeed: PlaybackSpeed,
     isFullscreen: Boolean,
@@ -88,7 +92,9 @@ fun StreamScreen(
     liveChatMessages: List<LiveChatMessage>,
     savedIds: Set<String>,
     onRefresh: () -> Unit,
+    onClearSearch: () -> Unit,
     onSelectStream: (BtvStream) -> Unit,
+    onClosePlayerWindow: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onExitFullscreen: () -> Unit,
     onToggleLiveChat: () -> Unit,
@@ -182,9 +188,10 @@ fun StreamScreen(
 
         is UiState.Success -> {
             val payload = syncState.data
-            val activeStream = selectedStream ?: payload.streams.firstOrNull()
+            val activeStream = selectedStream
             val liveStreams = payload.streams.filter { it.isLiveNow || it.isUpcomingStream }
-            val recentStreams = payload.streams
+            val recentStreams = filteredStreams
+            val isSearching = searchQuery.isNotBlank()
 
             LazyColumn(
                 modifier = modifier.fillMaxSize(),
@@ -206,101 +213,55 @@ fun StreamScreen(
                     )
                 }
 
-                // Advanced Video Player with Fullscreen, Quality & Live Chat Overlay
-                item(key = "advanced_player") {
-                    BtvAdvancedPlayer(
-                        stream = activeStream,
-                        channelId = payload.channelInfo.channelId,
-                        quality = quality,
-                        playbackSpeed = playbackSpeed,
-                        isFullscreen = isFullscreen,
-                        isLiveChatOverlayEnabled = isLiveChatEnabled,
-                        isMuted = isMuted,
-                        isPlaying = isPlaying,
-                        autoPlay = autoPlay,
-                        chatMessages = liveChatMessages,
-                        onToggleFullscreen = onToggleFullscreen,
-                        onExitFullscreen = onExitFullscreen,
-                        onToggleLiveChat = onToggleLiveChat,
-                        onToggleMute = onToggleMute,
-                        onPlayingChanged = onPlayingChanged,
-                        onSelectQuality = onSelectQuality,
-                        onSelectSpeed = onSelectSpeed,
-                        onSendChatMessage = onSendChatMessage
-                    )
-                }
-
-                // Active Stream Info + Expressive Connected Action Pill Bar
-                item(key = "active_stream_details") {
-                    ActiveStreamDetailsCard(
-                        stream = activeStream,
-                        channelInfo = payload.channelInfo,
-                        quality = quality,
-                        isLiveChatEnabled = isLiveChatEnabled,
-                        isSaved = activeStream != null && savedIds.contains(activeStream.videoId),
-                        onToggleChat = onToggleLiveChat,
-                        onToggleFullscreen = onToggleFullscreen,
-                        onToggleSave = { activeStream?.let(onToggleSaveStream) },
-                        onShare = {
-                            val url = activeStream?.watchUrl ?: payload.channelInfo.channelUrl
-                            val title = activeStream?.title ?: payload.channelInfo.title
-                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, title)
-                                putExtra(Intent.EXTRA_TEXT, "$title — $url")
-                            }
-                            context.startActivity(Intent.createChooser(sendIntent, "Share BTV Stream"))
-                        },
-                        onOpenExternal = {
-                            val url = activeStream?.watchUrl ?: payload.channelInfo.channelUrl
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                        }
-                    )
-                }
-
-                // Featured / Up Next Horizontal Carousel
+                // Featured / Up Next Horizontal Carousel + Videos List
                 if (recentStreams.isNotEmpty()) {
-                    item(key = "carousel_header") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = if (liveStreams.isNotEmpty()) "Live & Featured Streams" else "Channel Broadcasts",
-                                style = MaterialTheme.typography.titleLarge
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.secondaryContainer
+                    if (!isSearching) {
+                        item(key = "carousel_header") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "${recentStreams.size} synced",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    text = if (liveStreams.isNotEmpty()) "Live & Featured Streams" else "Channel Broadcasts",
+                                    style = MaterialTheme.typography.titleLarge
                                 )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = "${recentStreams.size} synced",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    item(key = "streams_carousel") {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(recentStreams.take(8), key = { "car_${it.videoId}" }) { stream ->
-                                ExpressiveStreamCarouselCard(
-                                    stream = stream,
-                                    isSelected = stream.videoId == activeStream?.videoId,
-                                    onClick = { onSelectStream(stream) }
-                                )
+                        item(key = "streams_carousel") {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(recentStreams.take(8), key = { "car_${it.videoId}" }) { stream ->
+                                    ExpressiveStreamCarouselCard(
+                                        stream = stream,
+                                        isSelected = isPlayerWindowOpen && stream.videoId == activeStream?.videoId,
+                                        onClick = { onSelectStream(stream) }
+                                    )
+                                }
                             }
                         }
                     }
 
                     item(key = "all_streams_header") {
                         Text(
-                            text = "All Streams from @btveverywhere",
+                            text = if (isSearching) {
+                                "Matching Videos (${recentStreams.size})"
+                            } else {
+                                "All Streams from @btveverywhere"
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -309,7 +270,7 @@ fun StreamScreen(
                     items(recentStreams, key = { "list_${it.videoId}" }) { stream ->
                         StreamQueueRowCard(
                             stream = stream,
-                            isSelected = stream.videoId == activeStream?.videoId,
+                            isSelected = isPlayerWindowOpen && stream.videoId == activeStream?.videoId,
                             isSaved = savedIds.contains(stream.videoId),
                             onSelect = { onSelectStream(stream) },
                             onToggleSave = { onToggleSaveStream(stream) }
@@ -328,39 +289,86 @@ fun StreamScreen(
                                 modifier = Modifier.padding(24.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.LiveTv,
+                                    imageVector = if (isSearching) Icons.Filled.Search else Icons.Filled.LiveTv,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(40.dp)
                                 )
                                 Text(
-                                    text = "No Active Streams Found",
+                                    text = if (isSearching) "No matching videos" else "No Active Streams Found",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = "${payload.channelInfo.handle} is currently offline or has no public streams listed. Tap Refresh to check again or open the channel on YouTube.",
+                                    text = if (isSearching) {
+                                        "No videos matched \"${searchQuery.trim()}\". Try another search term or clear the search box."
+                                    } else {
+                                        "${payload.channelInfo.handle} is currently offline or has no public streams listed. Tap Refresh to check again or open the channel on YouTube."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    FilledTonalButton(onClick = onRefresh, shape = CircleShape) {
-                                        Text("Sync Streams")
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            context.startActivity(
-                                                Intent(Intent.ACTION_VIEW, Uri.parse(payload.channelInfo.channelUrl))
-                                            )
-                                        },
-                                        shape = CircleShape
-                                    ) {
-                                        Text("YouTube Channel")
+                                    if (isSearching) {
+                                        FilledTonalButton(onClick = onClearSearch, shape = CircleShape) {
+                                            Text("Clear Search")
+                                        }
+                                    } else {
+                                        FilledTonalButton(onClick = onRefresh, shape = CircleShape) {
+                                            Text("Sync Streams")
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse(payload.channelInfo.channelUrl))
+                                                )
+                                            },
+                                            shape = CircleShape
+                                        ) {
+                                            Text("YouTube Channel")
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
+
+            if (isPlayerWindowOpen && activeStream != null) {
+                BtvAdvancedPlayer(
+                    stream = activeStream,
+                    channelId = payload.channelInfo.channelId,
+                    quality = quality,
+                    playbackSpeed = playbackSpeed,
+                    isFullscreen = isFullscreen,
+                    isLiveChatOverlayEnabled = isLiveChatEnabled,
+                    isMuted = isMuted,
+                    isPlaying = isPlaying,
+                    autoPlay = autoPlay,
+                    chatMessages = liveChatMessages,
+                    onToggleFullscreen = onToggleFullscreen,
+                    onExitFullscreen = onExitFullscreen,
+                    onToggleLiveChat = onToggleLiveChat,
+                    onToggleMute = onToggleMute,
+                    onPlayingChanged = onPlayingChanged,
+                    onSelectQuality = onSelectQuality,
+                    onSelectSpeed = onSelectSpeed,
+                    onSendChatMessage = onSendChatMessage,
+                    isCenteredWindow = true,
+                    isSaved = savedIds.contains(activeStream.videoId),
+                    onCloseWindow = onClosePlayerWindow,
+                    onToggleSave = { onToggleSaveStream(activeStream) },
+                    onShare = {
+                        val url = activeStream.watchUrl
+                        val title = activeStream.title
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, title)
+                            putExtra(Intent.EXTRA_TEXT, "$title — $url")
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "Share BTV Stream"))
+                    }
+                )
             }
         }
     }

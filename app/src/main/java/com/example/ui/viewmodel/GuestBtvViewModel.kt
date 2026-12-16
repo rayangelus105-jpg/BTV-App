@@ -39,16 +39,31 @@ class GuestBtvViewModel(
     private val _selectedNewsCategory = MutableStateFlow(NewsCategory.ALL)
     val selectedNewsCategory: StateFlow<NewsCategory> = _selectedNewsCategory.asStateFlow()
 
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
     val filteredNewsPosts: StateFlow<List<BtvNewsPost>> = combine(
         _channelSyncState,
-        _selectedNewsCategory
-    ) { syncState, category ->
+        _selectedNewsCategory,
+        _searchQuery
+    ) { syncState, category, query ->
         val posts = (syncState as? UiState.Success)?.data?.newsPosts ?: emptyList()
-        when (category) {
+        val byCategory = when (category) {
             NewsCategory.ALL -> posts
             NewsCategory.COMMUNITY -> posts.filter { it.sourceCategory == NewsCategory.COMMUNITY }
             NewsCategory.UPLOADS -> posts.filter { it.sourceCategory == NewsCategory.UPLOADS }
             NewsCategory.SAVED -> emptyList()
+        }
+        val normalized = query.trim()
+        if (normalized.isEmpty()) {
+            byCategory
+        } else {
+            byCategory.filter { post ->
+                post.contentText.contains(normalized, ignoreCase = true) ||
+                    post.attachedVideoTitle.contains(normalized, ignoreCase = true) ||
+                    post.authorName.contains(normalized, ignoreCase = true) ||
+                    post.sourceCategory.label.contains(normalized, ignoreCase = true)
+            }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -75,6 +90,10 @@ class GuestBtvViewModel(
 
     fun selectNewsCategory(category: NewsCategory) {
         _selectedNewsCategory.value = category
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
     }
 
     fun updateThemeMode(mode: ThemeMode) {

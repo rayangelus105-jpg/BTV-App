@@ -1,17 +1,10 @@
 package com.example.ui.components
 
-import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.util.Log
 import android.view.ViewGroup
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
@@ -59,6 +52,8 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forward10
@@ -69,9 +64,12 @@ import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FilledTonalIconButton
@@ -81,6 +79,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -93,8 +92,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,6 +119,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.auth.findActivity
 import com.example.data.model.BtvStream
@@ -125,6 +127,11 @@ import com.example.data.model.LiveChatMessage
 import com.example.data.model.PlaybackSpeed
 import com.example.data.model.StreamQuality
 import com.example.ui.theme.LiveRedPulse
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.YouTubePlayer
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.listeners.AbstractYouTubePlayerListener
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.options.IFramePlayerOptions
+import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.views.YouTubePlayerView
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -148,13 +155,20 @@ fun BtvAdvancedPlayer(
     onSelectQuality: (StreamQuality) -> Unit,
     onSelectSpeed: (PlaybackSpeed) -> Unit,
     onSendChatMessage: (String) -> Unit,
+    isCenteredWindow: Boolean = false,
+    isSaved: Boolean = false,
+    onCloseWindow: (() -> Unit)? = null,
+    onToggleSave: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var showQualitySheet by remember { mutableStateOf(false) }
     var showHud by remember { mutableStateOf(true) }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var loadedTargetKey by remember { mutableStateOf("") }
+    var youTubePlayerRef by remember { mutableStateOf<YouTubePlayer?>(null) }
+    var currentPositionSec by remember { mutableFloatStateOf(0f) }
+    var loadedVideoKey by remember { mutableStateOf("") }
+    var playerErrorMessage by remember { mutableStateOf<String?>(null) }
 
     // Auto-hide HUD while playing
     LaunchedEffect(showHud, isPlaying, showQualitySheet) {
@@ -164,34 +178,36 @@ fun BtvAdvancedPlayer(
         }
     }
 
-    val targetKey = remember(stream?.videoId, channelId, autoPlay) {
-        "${stream?.videoId.orEmpty()}|$channelId|$autoPlay"
+    val currentVideoId = stream?.videoId.orEmpty()
+    val targetVideoKey = remember(currentVideoId, autoPlay) {
+        "$currentVideoId|$autoPlay"
     }
 
-    // Apply dynamic JS commands when state changes
-    LaunchedEffect(quality, webViewRef) {
-        webViewRef?.evaluateJavascript(
-            "if(window.btvSetQuality){window.btvSetQuality('${quality.ytQualityKey}');}",
-            null
-        )
+    // Apply playback speed and mute state dynamically through SDK
+    LaunchedEffect(playbackSpeed, youTubePlayerRef) {
+        youTubePlayerRef?.setPlaybackRate(playbackSpeed.toYtRate())
     }
-    LaunchedEffect(playbackSpeed, webViewRef) {
-        webViewRef?.evaluateJavascript(
-            "if(window.btvSetRate){window.btvSetRate(${playbackSpeed.rate});}",
-            null
-        )
+    LaunchedEffect(isMuted, youTubePlayerRef) {
+        val player = youTubePlayerRef ?: return@LaunchedEffect
+        if (isMuted) player.mute() else player.unMute()
     }
-    LaunchedEffect(isMuted, webViewRef) {
-        webViewRef?.evaluateJavascript(
-            "if(window.btvSetMuted){window.btvSetMuted($isMuted);}",
-            null
-        )
+    LaunchedEffect(targetVideoKey, youTubePlayerRef) {
+        val player = youTubePlayerRef ?: return@LaunchedEffect
+        if (currentVideoId.isNotBlank() && loadedVideoKey != targetVideoKey) {
+            playerErrorMessage = null
+            currentPositionSec = 0f
+            if (autoPlay) {
+                player.loadVideo(currentVideoId, 0f)
+            } else {
+                player.cueVideo(currentVideoId, 0f)
+            }
+            loadedVideoKey = targetVideoKey
+        }
     }
 
     val movablePlayerSurface = remember {
         movableContentOf {
-            val videoId = stream?.videoId.orEmpty()
-            if (videoId.isBlank() && channelId.isBlank()) {
+            if (currentVideoId.isBlank()) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Image(
                         painter = painterResource(id = R.drawable.img_btv_banner),
@@ -206,17 +222,21 @@ fun BtvAdvancedPlayer(
                     )
                 }
             } else {
-                BtvYouTubeWebView(
-                    videoId = videoId,
-                    channelId = channelId,
+                BtvYouTubeSdkPlayer(
+                    videoId = currentVideoId,
                     autoPlay = autoPlay,
-                    initialQuality = quality,
                     initialMuted = isMuted,
-                    onWebViewReady = { wv -> webViewRef = wv },
-                    onPlaybackStateChanged = { playing -> onPlayingChanged(playing) },
-                    loadedTargetKey = loadedTargetKey,
-                    targetKey = targetKey,
-                    onTargetLoaded = { loadedTargetKey = it }
+                    initialSpeed = playbackSpeed,
+                    onPlayerReady = { player ->
+                        youTubePlayerRef = player
+                        loadedVideoKey = targetVideoKey
+                    },
+                    onPlaybackStateChanged = { playing ->
+                        if (playing) playerErrorMessage = null
+                        onPlayingChanged(playing)
+                    },
+                    onCurrentSecondChanged = { sec -> currentPositionSec = sec },
+                    onErrorChanged = { errMsg -> playerErrorMessage = errMsg }
                 )
             }
         }
@@ -236,16 +256,60 @@ fun BtvAdvancedPlayer(
         ) {
             movablePlayerSurface()
 
+            if (playerErrorMessage != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.82f))
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = playerErrorMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    playerErrorMessage = null
+                                    if (currentVideoId.isNotBlank()) {
+                                        youTubePlayerRef?.loadVideo(currentVideoId, 0f)
+                                    }
+                                },
+                                shape = CircleShape
+                            ) {
+                                Text("Retry")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val url = stream?.watchUrl
+                                        ?: "https://www.youtube.com/@btveverywhere"
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                },
+                                shape = CircleShape
+                            ) {
+                                Text("Open YouTube", color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+
             // Live Chat Overlay mimicking YouTube Live Chat
             AnimatedVisibility(
                 visible = isLiveChatOverlayEnabled,
                 enter = fadeIn() + slideInVertically { it / 3 },
                 exit = fadeOut() + slideOutVertically { it / 3 },
                 modifier = Modifier
-                    .align(if (fullscreenMode) Alignment.BottomStart else Alignment.BottomStart)
+                    .align(Alignment.BottomStart)
                     .padding(
                         start = 12.dp,
-                        end = if (fullscreenMode) 12.dp else 12.dp,
+                        end = 12.dp,
                         bottom = if (showHud) 68.dp else 12.dp
                     )
                     .widthIn(max = if (fullscreenMode) 380.dp else 320.dp)
@@ -276,11 +340,11 @@ fun BtvAdvancedPlayer(
                     onPlayPause = {
                         val next = !isPlaying
                         onPlayingChanged(next)
-                        val cmd = if (next) "btvPlay()" else "btvPause()"
-                        webViewRef?.evaluateJavascript("if(window.$cmd){window.$cmd();}", null)
+                        if (next) youTubePlayerRef?.play() else youTubePlayerRef?.pause()
                     },
                     onSeekDelta = { delta ->
-                        webViewRef?.evaluateJavascript("if(window.btvSeekDelta){window.btvSeekDelta($delta);}", null)
+                        val target = (currentPositionSec + delta).coerceAtLeast(0f)
+                        youTubePlayerRef?.seekTo(target)
                     },
                     onToggleMute = onToggleMute,
                     onToggleLiveChat = onToggleLiveChat,
@@ -298,6 +362,194 @@ fun BtvAdvancedPlayer(
             onDismiss = onExitFullscreen
         ) {
             playerViewportContent(true)
+        }
+    } else if (isCenteredWindow) {
+        Dialog(
+            onDismissRequest = { onCloseWindow?.invoke() },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            BackHandler(onBack = { onCloseWindow?.invoke() })
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        onCloseWindow?.invoke()
+                    }
+                    .padding(horizontal = 16.dp, vertical = 24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(30.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    tonalElevation = 8.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                        .testTag("centered_player_window")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                LiveBadgePill(
+                                    isLive = stream?.isLiveNow == true,
+                                    label = stream?.durationOrLiveLabel ?: "BTV"
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stream?.title ?: "@btveverywhere Broadcast",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { onCloseWindow?.invoke() },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("close_player_window")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Close video player window"
+                                )
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9.2f),
+                            shape = RoundedCornerShape(22.dp),
+                            color = Color.Black,
+                            tonalElevation = 4.dp
+                        ) {
+                            playerViewportContent(false)
+                        }
+
+                        val meta = listOfNotNull(
+                            stream?.viewCountText?.takeIf { it.isNotBlank() },
+                            stream?.publishedLabel?.takeIf { it.isNotBlank() },
+                            "Quality: ${quality.badge}"
+                        ).joinToString(" • ")
+
+                        if (meta.isNotBlank()) {
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
+
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            item {
+                                FilledTonalButton(
+                                    onClick = onToggleLiveChat,
+                                    shape = CircleShape,
+                                    modifier = Modifier.testTag("stream_action_chat")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Forum,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (isLiveChatOverlayEnabled) "Chat On" else "Chat Off")
+                                }
+                            }
+                            if (onToggleSave != null) {
+                                item {
+                                    FilledTonalButton(
+                                        onClick = onToggleSave,
+                                        shape = CircleShape,
+                                        modifier = Modifier.testTag("stream_action_save")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (isSaved) "Saved" else "Save")
+                                    }
+                                }
+                            }
+                            item {
+                                FilledTonalButton(
+                                    onClick = onToggleFullscreen,
+                                    shape = CircleShape
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Fullscreen,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Fullscreen")
+                                }
+                            }
+                            if (onShare != null) {
+                                item {
+                                    OutlinedButton(
+                                        onClick = onShare,
+                                        shape = CircleShape
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Share,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Share")
+                                    }
+                                }
+                            }
+                            item {
+                                OutlinedButton(
+                                    onClick = {
+                                        val url = stream?.watchUrl ?: "https://www.youtube.com/@btveverywhere"
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    },
+                                    shape = CircleShape
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("YouTube")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     } else {
         Surface(
@@ -1045,198 +1297,117 @@ private fun StreamSettingsSheetContent(
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun BtvYouTubeWebView(
+private fun BtvYouTubeSdkPlayer(
     videoId: String,
-    channelId: String,
     autoPlay: Boolean,
-    initialQuality: StreamQuality,
     initialMuted: Boolean,
-    loadedTargetKey: String,
-    targetKey: String,
-    onTargetLoaded: (String) -> Unit,
-    onWebViewReady: (WebView) -> Unit,
-    onPlaybackStateChanged: (Boolean) -> Unit
+    initialSpeed: PlaybackSpeed,
+    onPlayerReady: (YouTubePlayer) -> Unit,
+    onPlaybackStateChanged: (Boolean) -> Unit,
+    onCurrentSecondChanged: (Float) -> Unit,
+    onErrorChanged: (String?) -> Unit
 ) {
-    val htmlContent = remember(videoId, channelId, autoPlay) {
-        buildYouTubeEmbedHtml(
-            videoId = videoId,
-            channelId = channelId,
-            autoPlay = autoPlay,
-            initialQuality = initialQuality.ytQualityKey,
-            initialMuted = initialMuted
-        )
-    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestVideoId by rememberUpdatedState(videoId)
+    val latestAutoPlay by rememberUpdatedState(autoPlay)
+    val latestMuted by rememberUpdatedState(initialMuted)
+    val latestSpeed by rememberUpdatedState(initialSpeed)
 
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { ctx ->
-            WebView(ctx).apply {
+            YouTubePlayerView(ctx).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
-                setBackgroundColor(AndroidColor.BLACK)
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.mediaPlaybackRequiresUserGesture = false
-                settings.loadWithOverviewMode = true
-                settings.useWideViewPort = true
-                settings.cacheMode = WebSettings.LOAD_DEFAULT
-                webChromeClient = WebChromeClient()
-                webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(
-                        view: WebView?,
-                        request: WebResourceRequest?
-                    ): Boolean {
-                        val url = request?.url?.toString().orEmpty()
-                        return if (url.contains("youtube.com") || url.contains("googlevideo.com")) {
-                            false
-                        } else {
-                            true
-                        }
-                    }
-                }
-                addJavascriptInterface(
-                    object {
-                        @JavascriptInterface
-                        fun onStateChange(stateCode: Int) {
-                            post {
-                                when (stateCode) {
-                                    1 -> onPlaybackStateChanged(true)
-                                    2, 0 -> onPlaybackStateChanged(false)
-                                }
+                enableAutomaticInitialization = false
+                matchParent()
+                lifecycleOwner.lifecycle.addObserver(this)
+
+                // android-youtube-player 13.1.0 requires IFramePlayerOptions.Builder(context)
+                // with an origin matching the app package to satisfy YouTube embedder verification
+                // and prevent Error 152-4 / Error 153 (REQUEST_MISSING_HTTP_REFERER).
+                val options = IFramePlayerOptions.Builder(ctx)
+                    .controls(0)
+                    .rel(0)
+                    .ivLoadPolicy(3)
+                    .autoplay(if (latestAutoPlay) 1 else 0)
+                    .mute(if (latestMuted) 1 else 0)
+                    .origin("https://${ctx.packageName}")
+                    .build()
+
+                val listener = object : AbstractYouTubePlayerListener() {
+                    override fun onReady(youTubePlayer: YouTubePlayer) {
+                        onErrorChanged(null)
+                        if (latestMuted) youTubePlayer.mute() else youTubePlayer.unMute()
+                        youTubePlayer.setPlaybackRate(latestSpeed.toYtRate())
+                        if (latestVideoId.isNotBlank()) {
+                            if (latestAutoPlay) {
+                                youTubePlayer.loadVideo(latestVideoId, 0f)
+                            } else {
+                                youTubePlayer.cueVideo(latestVideoId, 0f)
                             }
                         }
-                    },
-                    "AndroidBridge"
-                )
-                onWebViewReady(this)
-                loadDataWithBaseURL(
-                    "https://www.youtube.com",
-                    htmlContent,
-                    "text/html",
-                    "utf-8",
-                    null
-                )
-                onTargetLoaded(targetKey)
+                        onPlayerReady(youTubePlayer)
+                    }
+
+                    override fun onStateChange(
+                        youTubePlayer: YouTubePlayer,
+                        state: PlayerConstants.PlayerState
+                    ) {
+                        when (state) {
+                            PlayerConstants.PlayerState.PLAYING -> {
+                                onErrorChanged(null)
+                                onPlaybackStateChanged(true)
+                            }
+                            PlayerConstants.PlayerState.PAUSED,
+                            PlayerConstants.PlayerState.ENDED -> onPlaybackStateChanged(false)
+                            else -> Unit
+                        }
+                    }
+
+                    override fun onCurrentSecond(youTubePlayer: YouTubePlayer, second: Float) {
+                        onCurrentSecondChanged(second)
+                    }
+
+                    override fun onError(
+                        youTubePlayer: YouTubePlayer,
+                        error: PlayerConstants.PlayerError
+                    ) {
+                        Log.e("BtvYouTubeSdkPlayer", "YouTube Player SDK Error: $error")
+                        val message = when (error) {
+                            PlayerConstants.PlayerError.REQUEST_MISSING_HTTP_REFERER ->
+                                "Player origin verification failed (152-4 / 153). Tap Retry or watch in YouTube."
+                            PlayerConstants.PlayerError.VIDEO_NOT_PLAYABLE_IN_EMBEDDED_PLAYER ->
+                                "This video disables in-app embedding. Open it directly in YouTube."
+                            PlayerConstants.PlayerError.VIDEO_NOT_FOUND ->
+                                "Broadcast unavailable or removed."
+                            PlayerConstants.PlayerError.INVALID_PARAMETER_IN_REQUEST ->
+                                "Invalid stream ID."
+                            else ->
+                                "Stream playback error ($error). Tap Retry or open in YouTube."
+                        }
+                        onPlaybackStateChanged(false)
+                        onErrorChanged(message)
+                    }
+                }
+
+                initialize(listener, true, options)
             }
         },
-        update = { webView ->
-            onWebViewReady(webView)
-            if (loadedTargetKey != targetKey) {
-                webView.loadDataWithBaseURL(
-                    "https://www.youtube.com",
-                    htmlContent,
-                    "text/html",
-                    "utf-8",
-                    null
-                )
-                onTargetLoaded(targetKey)
-            }
+        onRelease = { playerView ->
+            lifecycleOwner.lifecycle.removeObserver(playerView)
+            playerView.release()
         }
     )
 }
 
-private fun buildYouTubeEmbedHtml(
-    videoId: String,
-    channelId: String,
-    autoPlay: Boolean,
-    initialQuality: String,
-    initialMuted: Boolean
-): String {
-    val playerVars = if (videoId.isNotBlank()) {
-        """
-        videoId: '$videoId',
-        """.trimIndent()
-    } else {
-        """
-        playerVars: {
-            listType: 'user_uploads',
-            autoplay: ${if (autoPlay) 1 else 0},
-            playsinline: 1,
-            controls: 0,
-            modestbranding: 1,
-            rel: 0
-        },
-        """.trimIndent()
-    }
-    val embedSrc = if (videoId.isNotBlank()) {
-        "https://www.youtube.com/embed/$videoId?enablejsapi=1&playsinline=1&autoplay=${if (autoPlay) 1 else 0}&controls=0&modestbranding=1&rel=0&origin=https://www.youtube.com"
-    } else {
-        "https://www.youtube.com/embed/live_stream?channel=$channelId&enablejsapi=1&playsinline=1&autoplay=${if (autoPlay) 1 else 0}&controls=0&modestbranding=1&rel=0&origin=https://www.youtube.com"
-    }
-
-    return """
-        <!DOCTYPE html>
-        <html>
-        <head>
-          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-          <style>
-            * { margin: 0; padding: 0; box-sizing: border-box; }
-            html, body { width: 100%; height: 100%; background: #000; overflow: hidden; }
-            #player { width: 100%; height: 100%; border: 0; }
-          </style>
-        </head>
-        <body>
-          <iframe id="player"
-            src="$embedSrc"
-            allow="autoplay; encrypted-media; picture-in-picture"
-            allowfullscreen>
-          </iframe>
-          <script src="https://www.youtube.com/iframe_api"></script>
-          <script>
-            var ytPlayer = null;
-            var pendingQuality = '$initialQuality';
-            var pendingMuted = $initialMuted;
-
-            function onYouTubeIframeAPIReady() {
-              ytPlayer = new YT.Player('player', {
-                $playerVars
-                events: {
-                  'onReady': function(event) {
-                    if (pendingMuted) event.target.mute();
-                    if (pendingQuality && pendingQuality !== 'default') {
-                      event.target.setPlaybackQuality(pendingQuality);
-                    }
-                  },
-                  'onStateChange': function(event) {
-                    if (window.AndroidBridge && window.AndroidBridge.onStateChange) {
-                      window.AndroidBridge.onStateChange(event.data);
-                    }
-                  }
-                }
-              });
-            }
-
-            window.btvPlay = function() {
-              if (ytPlayer && ytPlayer.playVideo) ytPlayer.playVideo();
-            };
-            window.btvPause = function() {
-              if (ytPlayer && ytPlayer.pauseVideo) ytPlayer.pauseVideo();
-            };
-            window.btvSetMuted = function(muted) {
-              pendingMuted = muted;
-              if (!ytPlayer) return;
-              if (muted && ytPlayer.mute) ytPlayer.mute();
-              else if (!muted && ytPlayer.unMute) ytPlayer.unMute();
-            };
-            window.btvSetQuality = function(q) {
-              pendingQuality = q;
-              if (ytPlayer && ytPlayer.setPlaybackQuality) ytPlayer.setPlaybackQuality(q);
-            };
-            window.btvSetRate = function(rate) {
-              if (ytPlayer && ytPlayer.setPlaybackRate) ytPlayer.setPlaybackRate(rate);
-            };
-            window.btvSeekDelta = function(delta) {
-              if (ytPlayer && ytPlayer.getCurrentTime && ytPlayer.seekTo) {
-                var target = Math.max(0, ytPlayer.getCurrentTime() + delta);
-                ytPlayer.seekTo(target, true);
-              }
-            };
-          </script>
-        </body>
-        </html>
-    """.trimIndent()
+private fun PlaybackSpeed.toYtRate(): PlayerConstants.PlaybackRate = when (this) {
+    PlaybackSpeed.X0_5 -> PlayerConstants.PlaybackRate.RATE_0_5
+    PlaybackSpeed.X1_0 -> PlayerConstants.PlaybackRate.RATE_1
+    PlaybackSpeed.X1_25 -> PlayerConstants.PlaybackRate.RATE_1_25
+    PlaybackSpeed.X1_5 -> PlayerConstants.PlaybackRate.RATE_1_5
+    PlaybackSpeed.X2_0 -> PlayerConstants.PlaybackRate.RATE_2
 }

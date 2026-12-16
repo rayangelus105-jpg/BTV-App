@@ -4,6 +4,12 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountCircle
@@ -33,10 +40,12 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.AlertDialog
@@ -81,6 +90,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
+import com.example.BuildConfig
 import com.example.data.auth.onGoogleSignInClicked
 import com.example.data.auth.signOut
 import com.example.data.model.SavedItem
@@ -110,8 +120,6 @@ fun SettingsScreen(
     onForceChannelSync: () -> Unit,
     onAccountActionMessage: (String) -> Unit
 ) {
-    BackHandler(onBack = onBack)
-
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -120,6 +128,10 @@ fun SettingsScreen(
     var showEditNameDialog by remember { mutableStateOf(false) }
     var showClearSavedConfirm by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
+    var showBeAMemberDialog by remember { mutableStateOf(false) }
+    var showAbout by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = !showAbout, onBack = onBack)
 
     val cloudProfile = (userProfileState as? UiState.Success)?.data
     val savedItems = (savedItemsState as? UiState.Success)?.data ?: emptyList()
@@ -132,6 +144,7 @@ fun SettingsScreen(
     val photoUrl = cloudProfile?.photoUrl?.takeIf { it.isNotBlank() }
         ?: firebaseUser?.photoUrl?.toString().orEmpty()
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -319,6 +332,23 @@ fun SettingsScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text("Sign Out", maxLines = 1)
                             }
+                        }
+
+                        OutlinedButton(
+                            onClick = { showBeAMemberDialog = true },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("be_a_member_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Be a Member (Coming Soon)", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -557,7 +587,75 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            // About Menu Entry
+            item(key = "about_menu_card") {
+                Surface(
+                    onClick = { showAbout = true },
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_about_menu")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Info,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "About BTV",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "Version ${BuildConfig.VERSION_NAME} • Channel info & details",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Open About BTV",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
         }
+    }
+
+    AnimatedVisibility(
+        visible = showAbout,
+        enter = slideInHorizontally(initialOffsetX = { it }, animationSpec = tween(300)) + fadeIn(animationSpec = tween(300)),
+        exit = slideOutHorizontally(targetOffsetX = { it }, animationSpec = tween(300)) + fadeOut(animationSpec = tween(300)),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        AboutScreen(onBack = { showAbout = false })
+    }
     }
 
     if (showEditNameDialog) {
@@ -636,6 +734,51 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(onClick = { showSignOutConfirm = false }) {
                     Text("Stay Signed In")
+                }
+            }
+        )
+    }
+
+    if (showBeAMemberDialog) {
+        AlertDialog(
+            onDismissRequest = { showBeAMemberDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.Star,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(36.dp)
+                )
+            },
+            title = {
+                Text(text = "Be a BTV Member")
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Unlock exclusive perks, subscriber-only badges, custom live chat emotes, priority stream access, and direct creator updates.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Coming Soon! Membership sign-up and creator perks are currently in development.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showBeAMemberDialog = false },
+                    shape = CircleShape
+                ) {
+                    Text("Got It")
                 }
             }
         )

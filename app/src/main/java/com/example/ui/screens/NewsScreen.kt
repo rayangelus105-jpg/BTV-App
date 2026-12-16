@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Poll
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material3.Button
@@ -70,6 +71,8 @@ fun NewsScreen(
     compactLayout: Boolean,
     isRefreshing: Boolean,
     savedIds: Set<String>,
+    searchQuery: String = "",
+    onClearSearch: () -> Unit = {},
     onSelectCategory: (NewsCategory) -> Unit,
     onRefresh: () -> Unit,
     onToggleSavePost: (BtvNewsPost) -> Unit,
@@ -224,6 +227,7 @@ fun NewsScreen(
                 }
 
                 if (filteredPosts.isEmpty()) {
+                    val isSearching = searchQuery.isNotBlank()
                     item(key = "news_empty") {
                         Surface(
                             shape = RoundedCornerShape(26.dp),
@@ -236,28 +240,33 @@ fun NewsScreen(
                                 modifier = Modifier.padding(28.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Newspaper,
+                                    imageVector = if (isSearching) Icons.Filled.Search else Icons.Filled.Newspaper,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier.size(40.dp)
                                 )
                                 Text(
-                                    text = if (selectedCategory == NewsCategory.SAVED) {
-                                        "No saved posts yet"
-                                    } else {
-                                        "No posts in this feed yet"
+                                    text = when {
+                                        isSearching -> "No matching posts"
+                                        selectedCategory == NewsCategory.SAVED -> "No saved posts yet"
+                                        else -> "No posts in this feed yet"
                                     },
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = if (selectedCategory == NewsCategory.SAVED) {
-                                        "Bookmark any channel post or stream update to sync it to your BTV account."
-                                    } else {
-                                        "Tap Sync to check ${payload.channelInfo.handle}/posts for new community updates."
+                                    text = when {
+                                        isSearching -> "No posts matched \"${searchQuery.trim()}\". Try another keyword or clear your search."
+                                        selectedCategory == NewsCategory.SAVED -> "Bookmark any channel post or stream update to sync it to your BTV account."
+                                        else -> "Tap Sync to check ${payload.channelInfo.handle}/posts for new community updates."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (isSearching) {
+                                    FilledTonalButton(onClick = onClearSearch, shape = CircleShape) {
+                                        Text("Clear Search")
+                                    }
+                                }
                             }
                         }
                     }

@@ -38,6 +38,7 @@ import kotlinx.coroutines.launch
 
 data class PlayerUiState(
     val selectedStream: BtvStream? = null,
+    val isPlayerWindowOpen: Boolean = false,
     val quality: StreamQuality = StreamQuality.AUTO,
     val playbackSpeed: PlaybackSpeed = PlaybackSpeed.X1_0,
     val isFullscreen: Boolean = false,
@@ -119,6 +120,9 @@ class BtvMainViewModel(
     private val _selectedNewsCategory = MutableStateFlow(NewsCategory.ALL)
     val selectedNewsCategory: StateFlow<NewsCategory> = _selectedNewsCategory.asStateFlow()
 
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
     private val _playerState = MutableStateFlow(PlayerUiState())
     val playerState: StateFlow<PlayerUiState> = _playerState.asStateFlow()
 
@@ -137,17 +141,46 @@ class BtvMainViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptySet())
 
+    val filteredStreams: StateFlow<List<BtvStream>> = combine(
+        _channelSyncState,
+        _searchQuery
+    ) { syncState, query ->
+        val streams = (syncState as? UiState.Success)?.data?.streams ?: emptyList()
+        val normalized = query.trim()
+        if (normalized.isEmpty()) {
+            streams
+        } else {
+            streams.filter { stream ->
+                stream.title.contains(normalized, ignoreCase = true) ||
+                    stream.durationOrLiveLabel.contains(normalized, ignoreCase = true) ||
+                    stream.publishedLabel.contains(normalized, ignoreCase = true)
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     val filteredNewsPosts: StateFlow<List<BtvNewsPost>> = combine(
         _channelSyncState,
         _selectedNewsCategory,
-        savedExternalIds
-    ) { syncState, category, savedIds ->
+        savedExternalIds,
+        _searchQuery
+    ) { syncState, category, savedIds, query ->
         val posts = (syncState as? UiState.Success)?.data?.newsPosts ?: emptyList()
-        when (category) {
+        val byCategory = when (category) {
             NewsCategory.ALL -> posts
             NewsCategory.COMMUNITY -> posts.filter { it.sourceCategory == NewsCategory.COMMUNITY }
             NewsCategory.UPLOADS -> posts.filter { it.sourceCategory == NewsCategory.UPLOADS }
             NewsCategory.SAVED -> posts.filter { savedIds.contains(it.postId) }
+        }
+        val normalized = query.trim()
+        if (normalized.isEmpty()) {
+            byCategory
+        } else {
+            byCategory.filter { post ->
+                post.contentText.contains(normalized, ignoreCase = true) ||
+                    post.attachedVideoTitle.contains(normalized, ignoreCase = true) ||
+                    post.authorName.contains(normalized, ignoreCase = true) ||
+                    post.sourceCategory.label.contains(normalized, ignoreCase = true)
+            }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -220,6 +253,7 @@ class BtvMainViewModel(
     fun selectStream(stream: BtvStream) {
         _playerState.value = _playerState.value.copy(
             selectedStream = stream,
+            isPlayerWindowOpen = true,
             isPlaying = true
         )
         if (stream.isLiveNow) {
@@ -232,6 +266,18 @@ class BtvMainViewModel(
                 }
             }
         }
+    }
+
+    fun closePlayerWindow() {
+        _playerState.value = _playerState.value.copy(
+            isPlayerWindowOpen = false,
+            isFullscreen = false,
+            isPlaying = false
+        )
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
     }
 
     fun setStreamQuality(quality: StreamQuality) {
